@@ -1,0 +1,74 @@
+EXAMFORGE QUESTION TEMPLATE (plain text)
+
+How to fill in: one block per question, separated by an empty line.
+- Start each question with its number and a full stop: 1. Question text
+- One choice per line, starting with the letter and a full stop: A. Choice (up to F.)
+- Correct Answer: the letter, or letters separated by commas for more than one (A, C)
+- Explanation, Topic, Difficulty (Easy, Medium or Hard) and Reference are optional.
+- Everything above question 1 (these instructions) is ignored by ExamForge.
+
+------------------------------------------------------------
+
+1. What is the primary purpose of a Quality Management System?
+A. To ensure that all activities are completed faster
+B. To establish processes that consistently meet quality requirements
+C. To eliminate the need for inspections
+D. To reduce the number of project personnel
+Correct Answer: B
+Explanation: A QMS sets out policies, processes and procedures so that work consistently meets the specified quality requirements.
+Topic: Quality Management
+Difficulty: Easy
+Reference: QA/QC Manual, p. 4
+
+2. Which document defines the inspection and testing activities and acceptance criteria for a particular work activity?
+A. Method Statement
+B. Inspection and Test Plan (ITP)
+C. Material Submittal
+D. Project Organization Chart
+Correct Answer: B
+Explanation: An ITP lists each inspection and test, who performs or witnesses it, and the acceptance criteria.
+Topic: Inspection & Testing
+Difficulty: Easy
+
+3. Two team members strongly disagree about a technical approach during sprint planning, and the discussion is stalling the meeting. What should the project manager do first?
+A. Escalate the disagreement to the sponsor for a decision
+B. Facilitate a structured discussion comparing the options against agreed criteria
+C. Adopt the more senior member's approach to keep planning on schedule
+D. Postpone the decision until the next release
+Correct Answer: B
+Explanation: Collaborating on the issue with objective criteria addresses the root of the conflict and keeps the team engaged. Escalating (A) or imposing a decision (C) bypasses the team.
+Topic: Domain I: People
+Difficulty: Medium
+Reference: Practice set 1
+
+4. Which of the following are quality records? (Select all that apply.)
+A. Signed inspection requests
+B. Material test reports
+C. Calibration certificates
+D. A supplier's marketing brochure
+Correct Answer: A, B, C
+Explanation: Quality records are objective evidence that requirements were met. A marketing brochure is not evidence of conformity.
+Topic: Documentation
+Difficulty: Medium
+
+5. A Hold Point in an ITP means:
+A. Work may continue while the inspection is scheduled
+B. Work must not continue until the designated party has inspected and released it
+C. The activity is exempt from inspection
+Correct Answer: B
+Explanation: At a Hold Point the next activity cannot start until the designated party releases the work. Only three choices are needed here; leave D, E and F empty.
+Topic: Inspection & Testing
+Difficulty: Medium
+
+6. Which tool is best suited to show the most frequent causes of defects in order of occurrence?
+A. Control chart
+B. Scatter diagram
+C. Pareto chart
+D. Flowchart
+E. Histogram
+F. Check sheet
+Correct Answer: C
+Explanation: A Pareto chart ranks causes from most to least frequent, highlighting the vital few. Up to six choices (A–F) are allowed.
+Topic: Quality Tools
+Difficulty: Hard
+Reference: PMBOK Guide

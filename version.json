@@ -1,14 +1,16 @@
 {
  "app": "ExamForge",
- "version": "2.2",
+ "version": "2.3",
  "released": "2026-11-17",
  "minServer": 2,
  "notes": [
-  "Auto-Confirm All in Import Questions: marks answers from the Correct Answer line in each explanation"
+  "Import Questions: upload PDF, Word, PowerPoint, Excel, CSV or Text",
+  "Type or paste with a live preview",
+  "Five downloadable question templates"
  ],
  "files": {
-  "app.css": "a3ded765aad4691bed12b5fabddf71d61ae71a593e579fff4ecb1d06560368a9",
-  "app.js": "0c156bf910cb611c5d8994c1856bdf6992bb70872246fb1c43cae817346aeb3f",
+  "app.css": "9cc916603b2172eb657a7b298f42d12330abe998d92e6e39f86f05fff0278577",
+  "app.js": "e08cc0b21350c02c516e7e03a62cc7b3b0419249343da4d92782d91ba838996e",
   "icon-192.png": "72b1d657884d55fb7379c299b20d776c10910ddcb3dbda0e34020350ab521b22",
   "icon-512.png": "d6425070b57592b3257299cc79c03ce1dedec8b585ad916bd840c9881b214a6c",
   "index.html": "5db0f5727474f4d9534b9c06b8bf934d0022ebcf91c1aaa4a96b192f73984c07",
@@ -17,6 +19,11 @@
   "lib/pdfjs-LICENSE.txt": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
   "lib/qrcode.js": "18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780",
   "manifest.webmanifest": "f71a71a3e71f72d5704d6a1edd6e8b71fdbdb0abd404ded2155c0e5017a3e1ac",
-  "sw.js": "d9e21ff584bf98a75c7efc5b9a45de43f654ccde787f17f83478611bec9c1f16"
+  "sw.js": "8a6486392c4a39812771281526540319cf78ca85abd77edc69063d871efabb34",
+  "templates/ExamForge-Question-Template.csv": "a42db0ff4f56a52bbee2e68481a5e2d3e3e4547b04f1dbc496b0e7dab1759bec",
+  "templates/ExamForge-Question-Template.docx": "4680c21c413d00b16c0341060bc50e6d0b8f39417c06ef7117284254ad6e5d2a",
+  "templates/ExamForge-Question-Template.pptx": "8eb8c4b7ba06d6509ee210ad61dcf6092259509fb21f48946364b9de7be3f0d8",
+  "templates/ExamForge-Question-Template.txt": "df9cb7da840530d4ead5db6f45283596f2b5af50e3badb01e768d02b0a4e4c7d",
+  "templates/ExamForge-Question-Template.xlsx": "49c50eddf7576ab79a12e427793b91d27567f07fd45da6be52c4e0c47dbb70f8"
  }
 }

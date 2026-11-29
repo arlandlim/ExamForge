@@ -1,7 +1,7 @@
-/* ExamForge v2.2 - personal MCQ question bank and examination system. No AI: every answer is confirmed by you. */
+/* ExamForge v2.3 - personal MCQ question bank and examination system. No AI: every answer is confirmed by you. */
 'use strict';
 
-const VERSION = '2.2';
+const VERSION = '2.3';
 const KEY = 'examforge.db.v1';
 const L = 'ABCDEFGH';
 const $ = (sel) => document.querySelector(sel);
@@ -438,7 +438,7 @@ const bankName = (id) => { const b = db.banks.find((x) => x.id === id); return b
 
 /* -------------------------------------------------------------- ui state */
 const blankDraft = (bankId) => ({ editingId: null, bankId: bankId, text: '', options: [0, 1, 2, 3].map(() => ({ id: uid(), text: '' })), correctIds: [], multi: false, explanation: '', topic: '', difficulty: 'Medium', reference: '', source: 'manual' });
-const blankImport = (bankId) => ({ stage: 'upload', bankId: bankId, paste: '', fileName: '', items: [], idx: 0, error: '', busy: '', pages: 0 });
+const blankImport = (bankId, tab) => ({ stage: 'upload', tab: tab || 'upload', bankId: bankId, paste: '', fileName: '', items: [], idx: 0, error: '', busy: '', unit: '', kind: '' });
 const blankExam = (cfg) => Object.assign({ stage: 'setup', bankId: null, count: 10, mode: 'practice', shuffleQ: true, shuffleA: true, minutes: 10, items: [], idx: 0, answers: {}, flags: {}, revealed: {}, elapsed: 0, limit: 0 }, cfg || {});
 
 const ui = { screen: 'dash', bankId: null, search: '', newBank: '', draft: blankDraft(null), draftError: '', toast: '', toastErr: false, imp: blankImport(null), exam: blankExam(), viewAttempt: null, wrongOnly: false };
@@ -447,7 +447,7 @@ const lastOrder = {};
 const NAV = [
   { id: 'dash', label: 'Dashboard', short: 'Home', sub: 'Overview and recent activity', icon: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z' },
   { id: 'banks', label: 'Question Banks', short: 'Banks', sub: 'Create and manage MCQs', icon: 'M5 4v16M9 4v16M13 4v16M16.5 5.5l3.5 14' },
-  { id: 'import', label: 'Import Questions', short: 'Import', sub: 'Upload PDF question papers', icon: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M12 17v-6M9.5 13.5L12 11l2.5 2.5' },
+  { id: 'import', label: 'Import Questions', short: 'Import', sub: 'PDF, Word, PowerPoint, Excel, CSV or Text', icon: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M12 17v-6M9.5 13.5L12 11l2.5 2.5' },
   { id: 'exam', label: 'Take Examination', short: 'Exam', sub: 'Practice or timed exams', icon: 'M9 4h6v3H9zM7 5.5H6a1 1 0 0 0-1 1V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6.5a1 1 0 0 0-1-1h-1M9 12h6M9 16h6' },
   { id: 'results', label: 'Results & History', short: 'Results', sub: 'Scores, incorrect answers and progress', icon: 'M5 20V11M12 20V4M19 20v-6' }
 ];
@@ -507,31 +507,53 @@ async function pdfToLines(file) {
   return { lines: lines, pages: doc.numPages };
 }
 
-/* Split numbered questions and lettered choices. Never marks an answer. */
+/* Split numbered questions and lettered choices. Never marks an answer by itself:
+   a stated answer ("Correct Answer: B") is kept as a hint for you or Auto-Confirm All. */
+function letterList(value) {
+  const m = String(value || '').match(/^\(?([A-Ha-h])\)?(?![A-Za-z])((?:\s*(?:,|and|&)\s*\(?[A-Ha-h]\)?(?![A-Za-z]))*)/i);
+  if (!m) return [];
+  if (m[1] !== m[1].toUpperCase() && !/^\(?[a-h]\)/.test(m[0]) && !/^[a-h]\./.test(String(value))) return [];
+  const letters = [m[1]].concat((m[2] || '').replace(/and|&|,/gi, ' ').match(/[A-Ha-h]/g) || []).map((x) => x.toUpperCase());
+  return letters.filter((x, i) => letters.indexOf(x) === i);
+}
+
 function parseLines(lines) {
   const expanded = [];
   lines.forEach((ln) => {
-    const t = (ln.text || '').trim();
-    if (!t) return;
-    if (/^\(?[Aa][.)]\s+/.test(t) && /\s\(?[Bb][.)]\s+/.test(t)) {
-      t.split(/\s+(?=\(?[B-Hb-h][.)]\s)/).forEach((part) => expanded.push({ text: part.trim(), page: ln.page }));
-    } else expanded.push({ text: t, page: ln.page });
+    String(ln.text || '').split(/\n/).forEach((piece) => {
+      const t = piece.replace(/\s+/g, ' ').trim();
+      if (!t) return;
+      let parts = [t];
+      if (/^\(?[Aa][.)]\s+/.test(t) && /\s\(?[Bb][.)]\s+/.test(t)) parts = t.split(/\s+(?=\(?[B-Hb-h][.)]\s)/);
+      parts.forEach((p) => (/^(?:topic|chapter|difficulty|reference)\s*:/i.test(p) ? p.split(/\s+(?=(?:topic|chapter|difficulty|reference)\s*:)/i) : [p]).forEach((q) => expanded.push({ text: q.trim(), page: ln.page })));
+    });
   });
   const items = [];
   let cur = null; let last = null;
   expanded.forEach((ln) => {
     const line = ln.text;
-    const am = line.match(/^(?:correct\s+answer|answer|ans|key)\s*[:.\-]?\s*\(?([A-Ha-h])\)?(?![A-Za-z])/i);
-    if (am && cur) { cur.hint = am[1].toUpperCase(); last = null; return; }
+    const am = line.match(/^(?:correct\s+answers?|answers?|ans|key)(?:\s+(?:is|are))?\s*[:.\-–—]?\s*(.+)$/i);
+    if (am && cur) {
+      const letters = letterList(am[1]);
+      if (letters.length) { cur.hint = letters.join(', '); last = null; return; }
+    }
     const xm = line.match(/^(?:explanation|rationale|reason)\s*[:.\-]\s*(.*)$/i);
     if (xm && cur) { cur.explanation = xm[1]; last = { obj: cur, key: 'explanation' }; return; }
+    const mm = line.match(/^(topic(?:\s*\/\s*chapter)?|chapter|difficulty|reference)\s*:\s*(.*)$/i);
+    if (mm && cur) {
+      const k = mm[1].toLowerCase();
+      if (k.indexOf('diff') === 0) cur.difficulty = normDifficulty(mm[2]);
+      else if (k.indexOf('ref') === 0) cur.reference = mm[2].trim();
+      else cur.topic = mm[2].trim();
+      last = null; return;
+    }
     const om = line.match(/^\(?([A-Ha-h])[.)]\s+(.+)$/);
     const qm = line.match(/^(?:Q(?:uestion)?\.?\s*)?(\d{1,4})\s*[.):]\s+(\S.*)$/i);
     if (om && cur && L.indexOf(om[1].toUpperCase()) === cur.options.length) {
       const o = { id: uid(), text: om[2] };
       cur.options.push(o); last = { obj: o, key: 'text' };
     } else if (qm) {
-      cur = { key: uid(), num: qm[1], text: qm[2], options: [], correctIds: [], explanation: '', hint: '', page: ln.page || 0, status: 'pending', savedId: null };
+      cur = { key: uid(), num: qm[1], text: qm[2], options: [], correctIds: [], explanation: '', hint: '', topic: '', difficulty: '', reference: '', page: ln.page || 0, status: 'pending', savedId: null };
       items.push(cur); last = { obj: cur, key: 'text' };
     } else if (last) {
       last.obj[last.key] = (last.obj[last.key] + ' ' + line).trim();
@@ -540,27 +562,321 @@ function parseLines(lines) {
   return items.filter((it) => it.options.length >= 2);
 }
 
-async function importPdf(file) {
+function normDifficulty(v) {
+  const s = String(v || '').trim().toLowerCase();
+  if (s.indexOf('eas') === 0) return 'Easy';
+  if (s.indexOf('har') === 0 || s.indexOf('diff') === 0) return 'Hard';
+  if (s.indexOf('med') === 0) return 'Medium';
+  return '';
+}
+
+/* ---------------------------------------------- reading Office and other files */
+/* Office files (.docx .pptx .xlsx .odt .odp) are zip archives of XML files.
+   They are opened here, on this device; nothing is uploaded. */
+async function unzip(buf) {
+  const u8 = new Uint8Array(buf);
+  const dv = new DataView(buf);
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 66000); i--) { if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; } }
+  if (eocd < 0) throw new Error('not a valid Office file');
+  const count = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  const entries = {};
+  const dec = new TextDecoder();
+  for (let n = 0; n < count; n++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true);
+    const csize = dv.getUint32(p + 20, true);
+    const nlen = dv.getUint16(p + 28, true); const xlen = dv.getUint16(p + 30, true); const clen = dv.getUint16(p + 32, true);
+    const off = dv.getUint32(p + 42, true);
+    const name = dec.decode(u8.subarray(p + 46, p + 46 + nlen));
+    entries[name] = { method: method, csize: csize, off: off };
+    p += 46 + nlen + xlen + clen;
+  }
+  async function read(name) {
+    const e = entries[name];
+    if (!e) return null;
+    const ln = dv.getUint16(e.off + 26, true); const lx = dv.getUint16(e.off + 28, true);
+    const data = u8.subarray(e.off + 30 + ln + lx, e.off + 30 + ln + lx + e.csize);
+    if (e.method === 0) return data;
+    if (e.method !== 8) throw new Error('unsupported compression');
+    if (typeof DecompressionStream === 'undefined') throw new Error('this browser is too old to open Office files; update it, or save the file as PDF');
+    const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  async function text(name) { const b = await read(name); return b ? new TextDecoder().decode(b) : null; }
+  return { names: Object.keys(entries), read: read, text: text };
+}
+
+const xmlDoc = (s) => new DOMParser().parseFromString(s, 'application/xml');
+const byLocal = (root, name) => Array.prototype.filter.call(root.getElementsByTagName('*'), (el) => el.localName === name);
+const relTarget = (base, target) => {
+  if (target.charAt(0) === '/') return target.slice(1);
+  const parts = base.split('/'); parts.pop();
+  target.split('/').forEach((seg) => { if (seg === '..') parts.pop(); else if (seg !== '.') parts.push(seg); });
+  return parts.join('/');
+};
+async function relsMap(z, partPath) {
+  const dir = partPath.split('/'); const file = dir.pop();
+  const xml = await z.text((dir.length ? dir.join('/') + '/' : '') + '_rels/' + file + '.rels');
+  const map = {};
+  if (xml) byLocal(xmlDoc(xml), 'Relationship').forEach((r) => { map[r.getAttribute('Id')] = relTarget(partPath, r.getAttribute('Target')); });
+  return map;
+}
+
+/* Text of one paragraph: <t> runs joined, tabs as spaces, line breaks kept. */
+function runText(p, tabName, brNames) {
+  let s = '';
+  Array.prototype.forEach.call(p.getElementsByTagName('*'), (el) => {
+    const n = el.localName;
+    if (n === 't') s += el.textContent;
+    else if (n === tabName) s += ' ';
+    else if (brNames.indexOf(n) >= 0) s += '\n';
+  });
+  return s;
+}
+
+async function docxLines(z) {
+  const xml = await z.text('word/document.xml');
+  if (!xml) throw new Error('this Word file has no document text');
+  const doc = xmlDoc(xml);
+  const lines = []; let numbered = 0;
+  byLocal(doc, 'p').forEach((p) => {
+    if (p.namespaceURI !== 'http://schemas.openxmlformats.org/wordprocessingml/2006/main') return;
+    if (byLocal(p, 'numPr').length) numbered++;
+    lines.push({ text: runText(p, 'tab', ['br', 'cr']), page: 0 });
+  });
+  return { lines: lines, unit: '', autoNumbered: numbered };
+}
+
+async function pptxLines(z) {
+  const pres = await z.text('ppt/presentation.xml');
+  if (!pres) throw new Error('this PowerPoint file has no slides');
+  const rels = await relsMap(z, 'ppt/presentation.xml');
+  const order = byLocal(xmlDoc(pres), 'sldId').map((s) => rels[s.getAttribute('r:id') || s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id')]).filter(Boolean);
+  const lines = []; const raw = {}; let numbered = 0;
+  for (let i = 0; i < order.length; i++) {
+    const xml = await z.text(order[i]);
+    if (!xml) continue;
+    byLocal(xmlDoc(xml), 'p').forEach((p) => {
+      if (p.namespaceURI !== 'http://schemas.openxmlformats.org/drawingml/2006/main') return;
+      if (byLocal(p, 'buAutoNum').length) numbered++;
+      const t = runText(p, 'tab', ['br']);
+      lines.push({ text: t, page: i + 1 });
+      if (t.trim()) raw[i + 1] = (raw[i + 1] || '') + t + '\n';
+    });
+  }
+  return { lines: lines, unit: 'Slide', raw: raw, autoNumbered: numbered };
+}
+
+async function odfLines(z, slides) {
+  const xml = await z.text('content.xml');
+  if (!xml) throw new Error('this file has no content');
+  const doc = xmlDoc(xml);
+  const T = 'urn:oasis:names:tc:opendocument:xmlns:text:1.0';
+  const lines = []; const raw = {};
+  const numbered = byLocal(doc, 'list').length;
+  const textOf = (node) => {
+    let s = '';
+    node.childNodes.forEach((c) => {
+      if (c.nodeType === 3) s += c.nodeValue;
+      else if (c.nodeType === 1) {
+        if (c.localName === 's') s += ' '.repeat(parseInt(c.getAttribute('text:c') || '1', 10) || 1);
+        else if (c.localName === 'tab') s += ' ';
+        else if (c.localName === 'line-break') s += '\n';
+        else if (c.localName !== 'note' && c.localName !== 'annotation') s += textOf(c);
+      }
+    });
+    return s;
+  };
+  const pages = slides ? byLocal(doc, 'page') : [doc.documentElement];
+  pages.forEach((pg, i) => {
+    byLocal(pg, 'p').concat([]).forEach((p) => {
+      if (p.namespaceURI !== T) return;
+      for (let a = p.parentNode; a; a = a.parentNode) if (a.localName === 'notes') return;
+      const t = textOf(p);
+      lines.push({ text: t, page: slides ? i + 1 : 0 });
+      if (slides && t.trim()) raw[i + 1] = (raw[i + 1] || '') + t + '\n';
+    });
+  });
+  return { lines: lines, unit: slides ? 'Slide' : '', raw: slides ? raw : null, autoNumbered: numbered };
+}
+
+const colIndex = (ref) => { let n = 0; const m = String(ref).match(/^[A-Z]+/i); if (!m) return -1; for (const ch of m[0].toUpperCase()) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+
+async function xlsxRows(z) {
+  const wb = await z.text('xl/workbook.xml');
+  if (!wb) throw new Error('this Excel file has no sheets');
+  const rels = await relsMap(z, 'xl/workbook.xml');
+  const sheets = byLocal(xmlDoc(wb), 'sheet').map((s) => ({ name: s.getAttribute('name') || '', path: rels[s.getAttribute('r:id') || s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id')] })).filter((s) => s.path);
+  const ssXml = await z.text('xl/sharedStrings.xml');
+  const shared = ssXml ? byLocal(xmlDoc(ssXml), 'si').map((si) => byLocal(si, 't').filter((t) => t.parentNode.localName !== 'rPh').map((t) => t.textContent).join('')) : [];
+  const readSheet = async (path) => {
+    const xml = await z.text(path);
+    if (!xml) return [];
+    const rows = [];
+    byLocal(xmlDoc(xml), 'row').forEach((r) => {
+      const ri = (parseInt(r.getAttribute('r'), 10) || rows.length + 1) - 1;
+      const row = [];
+      byLocal(r, 'c').forEach((c, k) => {
+        const ci = c.getAttribute('r') ? colIndex(c.getAttribute('r')) : k;
+        const t = c.getAttribute('t');
+        const v = byLocal(c, 'v')[0];
+        let val = '';
+        if (t === 's') val = shared[parseInt(v ? v.textContent : '-1', 10)] || '';
+        else if (t === 'inlineStr') val = byLocal(c, 't').map((x) => x.textContent).join('');
+        else if (v) val = v.textContent;
+        row[ci] = val;
+      });
+      rows[ri] = row;
+    });
+    return rows.map((r) => (r || []).map((x) => (x == null ? '' : String(x))));
+  };
+  const ordered = sheets.slice().sort((a, b) => (/question/i.test(b.name) ? 1 : 0) - (/question/i.test(a.name) ? 1 : 0));
+  for (let i = 0; i < ordered.length; i++) {
+    const rows = await readSheet(ordered[i].path);
+    if (headerRow(rows) >= 0) return rows;
+  }
+  return ordered.length ? readSheet(ordered[0].path) : [];
+}
+
+function parseCsv(text) {
+  text = text.replace(/^﻿/, '');
+  const firstLine = text.split(/\r?\n/)[0] || '';
+  const count = (ch) => firstLine.split(ch).length - 1;
+  const delim = count('\t') > count(',') && count('\t') > count(';') ? '\t' : count(';') > count(',') ? ';' : ',';
+  const rows = []; let row = []; let cell = ''; let q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) {
+      if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+      else cell += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === delim) { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+const headKey = (h) => String(h || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+function headerRow(rows) {
+  for (let i = 0; i < Math.min(rows.length, 15); i++) if ((rows[i] || []).some((c) => headKey(c) === 'question' || headKey(c) === 'questions')) return i;
+  return -1;
+}
+
+/* Spreadsheet rows (Excel or CSV template) to review items. */
+function rowsToItems(rows) {
+  const h = headerRow(rows);
+  if (h < 0) return { items: [], skipped: [], noHeader: true };
+  const cols = {};
+  (rows[h] || []).forEach((c, i) => {
+    const k = headKey(c);
+    let m;
+    if (k === 'question' || k === 'questions') cols.q = i;
+    else if ((m = k.match(/^(?:choice|option|answer)?([a-h])$/))) cols[m[1].toUpperCase()] = i;
+    else if (['correctanswer', 'correctanswers', 'correct', 'answer', 'answerkey', 'key'].indexOf(k) >= 0) cols.ans = i;
+    else if (k === 'explanation' || k === 'rationale') cols.exp = i;
+    else if (k === 'topicchapter' || k === 'topic' || k === 'chapter') cols.topic = i;
+    else if (k === 'difficulty') cols.diff = i;
+    else if (k === 'reference' || k === 'source' || k === 'ref') cols.ref = i;
+  });
+  const items = []; const skipped = [];
+  for (let r = h + 1; r < rows.length; r++) {
+    const row = rows[r] || [];
+    const get = (i) => (i == null ? '' : String(row[i] == null ? '' : row[i]).trim());
+    if (!row.some((c) => String(c || '').trim())) continue;
+    const text = get(cols.q);
+    const options = []; const map = {};
+    L.slice(0, 6).split('').forEach((letter) => {
+      const v = get(cols[letter]);
+      if (v) { map[letter] = L[options.length]; options.push({ id: uid(), text: v }); }
+    });
+    if (!text || options.length < 2) { skipped.push(r + 1); continue; }
+    const letters = letterList(get(cols.ans)).map((x) => map[x]).filter(Boolean);
+    items.push({ key: uid(), num: String(items.length + 1), text: text, options: options, correctIds: [], explanation: get(cols.exp), hint: letters.join(', '), topic: get(cols.topic), difficulty: normDifficulty(get(cols.diff)), reference: get(cols.ref), page: r + 1, status: 'pending', savedId: null });
+  }
+  return { items: items, skipped: skipped };
+}
+
+function decodeText(buf) {
+  const u8 = new Uint8Array(buf);
+  if (u8[0] === 0xFF && u8[1] === 0xFE) return new TextDecoder('utf-16le').decode(u8.subarray(2));
+  if (u8[0] === 0xFE && u8[1] === 0xFF) return new TextDecoder('utf-16be').decode(u8.subarray(2));
+  return new TextDecoder('utf-8').decode(u8).replace(/^﻿/, '');
+}
+
+function htmlLines(src) {
+  const marked = src.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/\s+/g, ' ').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|h[1-6]|tr|section|article|blockquote|dd|dt)>/gi, '\n').replace(/<\/t[dh]>/gi, ' ');
+  const doc = new DOMParser().parseFromString(marked, 'text/html');
+  doc.querySelectorAll('script,style,noscript').forEach((n) => n.remove());
+  const text = (doc.body ? doc.body.textContent : '') || '';
+  return { lines: text.split(/\r?\n/).map((t) => ({ text: t, page: 0 })), unit: '', autoNumbered: (src.match(/<ol[\s>]/gi) || []).length };
+}
+
+const ACCEPT = '.pdf,.docx,.pptx,.xlsx,.csv,.txt,.md,.odt,.odp,.html,.htm';
+const KIND_NAME = { pdf: 'PDF', docx: 'Word file', pptx: 'PowerPoint file', xlsx: 'Excel file', csv: 'CSV file', txt: 'text file', md: 'text file', odt: 'document', odp: 'presentation', html: 'web page', htm: 'web page' };
+
+async function readQuestionFile(file) {
+  const ext = (file.name.match(/\.([a-z0-9]+)$/i) || ['', ''])[1].toLowerCase();
+  if (['doc', 'ppt', 'xls', 'pps', 'rtf', 'pages', 'key', 'numbers'].indexOf(ext) >= 0) {
+    const to = { doc: 'Word (.docx)', ppt: 'PowerPoint (.pptx)', pps: 'PowerPoint (.pptx)', xls: 'Excel (.xlsx)', rtf: 'Word (.docx)', pages: 'Word (.docx) or PDF', key: 'PowerPoint (.pptx) or PDF', numbers: 'Excel (.xlsx) or CSV' }[ext];
+    throw Object.assign(new Error(''), { user: 'This is an older or unsupported file type (.' + ext + '). Open it and use “Save As” ' + to + ', then import that file.' });
+  }
+  if (!KIND_NAME[ext]) throw Object.assign(new Error(''), { user: 'ExamForge cannot read .' + (ext || '?') + ' files. Use PDF, Word, PowerPoint, Excel, CSV or Text; the templates below show the layout.' });
+  if (ext === 'pdf') { const r = await pdfToLines(file); return { kind: ext, lines: r.lines, unit: 'Page', pages: r.pages }; }
+  const buf = await file.arrayBuffer();
+  if (ext === 'csv') { const r = rowsToItems(parseCsv(decodeText(buf))); return Object.assign({ kind: ext, unit: 'Row' }, r); }
+  if (ext === 'txt' || ext === 'md') {
+    let t = decodeText(buf);
+    if (ext === 'md') t = t.replace(/\*\*|__|`/g, '').replace(/^\s{0,3}(?:#{1,6}|>)\s*/gm, '');
+    return { kind: ext, lines: t.split(/\r?\n/).map((x) => ({ text: x, page: 0 })), unit: '' };
+  }
+  if (ext === 'html' || ext === 'htm') return Object.assign({ kind: ext }, htmlLines(decodeText(buf)));
+  const z = await unzip(buf);
+  if (ext === 'docx') return Object.assign({ kind: ext }, await docxLines(z));
+  if (ext === 'pptx') return Object.assign({ kind: ext }, await pptxLines(z));
+  if (ext === 'odt') return Object.assign({ kind: ext }, await odfLines(z, false));
+  if (ext === 'odp') return Object.assign({ kind: ext }, await odfLines(z, true));
+  if (ext === 'xlsx') { const r = rowsToItems(await xlsxRows(z)); return Object.assign({ kind: ext, unit: 'Row' }, r); }
+  throw new Error('unknown file type');
+}
+
+async function importFile(file) {
   if (!file) return;
-  if (!ui.imp.bankId) { ui.imp.error = 'Create a question bank first, then import into it.'; render(); return; }
-  ui.imp.error = ''; ui.imp.busy = 'Reading ' + file.name + '…'; render();
+  const im = ui.imp;
+  if (!im.bankId) { im.error = 'Create a question bank first, then import into it.'; render(); return; }
+  im.error = ''; im.busy = 'Reading ' + file.name + '…'; render();
   try {
-    const res = await pdfToLines(file);
-    const items = parseLines(res.lines);
-    ui.imp.busy = '';
-    if (!res.lines.length) {
-      ui.imp.error = 'This PDF has no selectable text (it is probably a scan). OCR is not part of this version, so type these questions manually or paste the text.';
+    const res = await readQuestionFile(file);
+    im.busy = '';
+    const name = KIND_NAME[res.kind];
+    let items = res.items;
+    let notice = '';
+    if (!items) {
+      items = parseLines(res.lines);
+      if (!res.lines.some((l) => String(l.text || '').trim())) {
+        im.error = res.kind === 'pdf' ? 'This PDF has no selectable text (it is probably a scan). OCR is not part of this version, so type these questions in the “Type or paste” tab.' : 'No text was found in this ' + name + '.';
+        render(); return;
+      }
+      if (!items.length) {
+        im.error = 'Text was found, but no numbered questions with lettered choices (1. … A. … B. …).' + (res.autoNumbered ? ' This ' + name + ' uses automatic list numbering, which is not part of the text: type the numbers and letters yourself, as in the templates.' : ' Compare it with the templates below. The text has been put in the “Type or paste” tab so you can tidy it there.');
+        im.paste = res.lines.map((l) => l.text).join('\n'); updatePreviewSoon();
+        render(); return;
+      }
+    } else if (res.noHeader) {
+      im.error = 'No “Question” column was found in this ' + name + '. Keep the header row from the template: No., Question, A, B, C, D, E, F, Correct Answer, Explanation, Topic / Chapter, Difficulty, Reference.';
+      render(); return;
     } else if (!items.length) {
-      ui.imp.error = 'Text was found, but no numbered questions with lettered choices (1. … A. … B. …). You can copy the text from the PDF, tidy it in the box below and extract it from there.';
-      ui.imp.paste = res.lines.map((l) => l.text).join('\n');
-    } else {
-      const raw = {};
-      res.lines.forEach((l) => { raw[l.page] = (raw[l.page] || '') + l.text + '\n'; });
-      Object.assign(ui.imp, { stage: 'review', items: items, idx: 0, fileName: file.name, pages: res.pages, raw: raw });
+      im.error = 'The header row was found, but no row has a question and at least two choices.';
+      render(); return;
     }
+    if (res.skipped && res.skipped.length) notice = (res.skipped.length === 1 ? 'Row ' : 'Rows ') + res.skipped.slice(0, 12).join(', ') + (res.skipped.length > 12 ? ' and ' + (res.skipped.length - 12) + ' more' : '') + ' left out: each question needs its text and at least two choices.';
+    Object.assign(im, { stage: 'review', items: items, idx: 0, fileName: file.name, unit: res.unit || '', kind: res.kind, raw: res.raw || null, error: '', autoNote: notice });
   } catch (e) {
-    ui.imp.busy = '';
-    ui.imp.error = 'The PDF could not be read (' + (e && e.message ? e.message : 'unknown error') + '). If it is password-protected, remove the password first.';
+    im.busy = '';
+    im.error = e && e.user ? e.user : 'The file could not be read (' + (e && e.message ? e.message : 'unknown error') + '). If it is password-protected, remove the password first.';
   }
   render();
 }
@@ -645,7 +961,7 @@ function rowsHtml() {
   if (!rows.length) return '<p class="muted">' + (inBank.length ? 'No questions match your search.' : 'This bank is empty. Add a question or import a PDF.') + '</p>';
   return rows.map((q) => {
     const ans = q.options.map((o, i) => (q.correctIds.indexOf(o.id) >= 0 ? L[i] : '')).filter(Boolean).join(', ');
-    const meta = [q.topic, q.difficulty, q.source === 'pdf' ? 'PDF import' : 'Manual entry', q.reference].filter(Boolean).join(' · ');
+    const meta = [q.topic, q.difficulty, q.source && q.source !== 'manual' ? (q.source === 'pdf' ? 'PDF import' : 'Imported from ' + (KIND_NAME[q.source] || 'file')) : 'Manual entry', q.reference].filter(Boolean).join(' · ');
     return '<div class="qrow"><div class="qtext stack xs"><b>' + (inBank.indexOf(q) + 1) + '. ' + esc(q.text) + '</b><span class="muted small">' + esc(meta) + '</span></div><span class="pill green">Correct: ' + ans + '</span><div class="row"><button class="btn" data-act="editQ" data-id="' + q.id + '">Edit</button><button class="btn danger" data-act="delQ" data-id="' + q.id + '">Delete</button></div></div>';
   }).join('');
 }
@@ -690,21 +1006,101 @@ views.add = () => {
     '</div>';
 };
 
+/* ---------------------------------------------- Import page: upload, paste, guide */
+const TEMPLATES = [
+  { ext: 'xlsx', name: 'Excel', color: '#1D6F42', desc: 'Columns for question, choices and answer. Best for many questions.', rec: true },
+  { ext: 'docx', name: 'Word', color: '#2B579A', desc: 'Numbered question blocks, as in a document.' },
+  { ext: 'pptx', name: 'PowerPoint', color: '#C43E1C', desc: 'One question per slide.' },
+  { ext: 'csv', name: 'CSV', color: '#4A5A52', desc: 'Same columns as the Excel template.' },
+  { ext: 'txt', name: 'Text', color: '#4A5A52', desc: 'Numbered blocks, in any text editor or on a phone.' }
+];
+const FORMAT_CHIPS = [['PDF', '.pdf', '#B3261E'], ['Word', '.docx', '#2B579A'], ['PowerPoint', '.pptx', '#C43E1C'], ['Excel', '.xlsx', '#1D6F42'], ['CSV', '.csv', '#4A5A52'], ['Text', '.txt', '#4A5A52']];
+const EXAMPLE_TEXT = ['1. What is the primary purpose of a Quality Management System?', 'A. To ensure that all activities are completed faster', 'B. To establish processes that consistently meet quality requirements', 'C. To eliminate the need for inspections', 'D. To reduce the number of project personnel', 'Correct Answer: B', 'Explanation: A QMS sets out policies, processes and procedures so that work consistently meets the specified quality requirements.', 'Topic: Quality Management', 'Difficulty: Easy', '', '2. A Hold Point in an ITP means:', 'A. Work may continue while the inspection is scheduled', 'B. Work must not continue until the designated party has inspected and released it', 'C. The activity is exempt from inspection', 'Correct Answer: B'].join('\n');
+const fileBadge = (ext, color) => '<span class="fbadge" style="background:' + color + '" aria-hidden="true">' + ext.toUpperCase() + '</span>';
+
+function templatesHtml() {
+  return '<div class="card"><div class="row between" style="align-items:baseline"><h2>Start from a template</h2><span class="muted small">Each template has six worked examples. Replace them with your own questions.</span></div>' +
+    '<div class="tgrid">' + TEMPLATES.map((t) => '<div class="tcard' + (t.rec ? ' rec' : '') + '"><div class="row" style="flex-wrap:nowrap;gap:10px">' + fileBadge(t.ext, t.color) + '<div class="stack" style="gap:0"><b>' + t.name + '</b><span class="muted small">.' + t.ext + '</span></div></div>' +
+      '<span class="small" style="color:var(--ink2)">' + t.desc + '</span>' + (t.rec ? '<span class="pill solid">Recommended</span>' : '') +
+      '<a class="tdl" href="templates/ExamForge-Question-Template.' + t.ext + '" download="ExamForge-Question-Template.' + t.ext + '">' + icon('M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14', 16) + 'Download template</a></div>').join('') + '</div></div>';
+}
+
+function guideRowsHtml() {
+  const rows = [['1.', 'What is the primary purpose of …?', 'Question: its number and a full stop'], ['A.', 'To ensure that …', 'One choice per line, A to F'], ['B.', 'To establish processes …', ''], ['Correct Answer:', 'B', 'The letter, or A, C for more than one'], ['Explanation:', 'A QMS sets out …', 'Optional'], ['Topic: · Difficulty: · Reference:', '…', 'Optional']];
+  return rows.map((r) => '<div class="grow-row"><code class="gk">' + esc(r[0]) + '</code><span class="gv">' + esc(r[1]) + '</span><span class="muted small">' + r[2] + '</span></div>').join('');
+}
+
+function previewHtml(text) {
+  const items = parseLines(String(text || '').split(/\r?\n/).map((t) => ({ text: t, page: 0 })));
+  if (!String(text || '').trim()) return { html: '<p class="muted">Type or paste questions on the left. Each one appears here as ExamForge will read it.</p>', n: 0, count: '' };
+  if (!items.length) return { html: '<div class="note err">No questions recognised yet. Start each question with its number and a full stop (1.), and each choice on its own line with its letter (A.).</div>', n: 0, count: 'No questions found yet' };
+  let withAns = 0;
+  const cards = items.slice(0, 40).map((it) => {
+    const letters = statedAnswer(it);
+    const valid = letters.length && letters.every((l) => L.indexOf(l) < it.options.length);
+    if (valid) withAns++;
+    return '<div class="pcard"><div class="row between" style="flex-wrap:nowrap;align-items:flex-start"><b class="small" style="font-size:13px">' + esc(it.num) + '. ' + esc(it.text) + '</b>' +
+      (valid ? '<span class="pill green">' + CHECK.replace('width="14" height="14"', 'width="12" height="12"') + ' Answer ' + letters.join(', ') + '</span>' : '<span class="pill rust">No answer</span>') + '</div>' +
+      it.options.map((o, i) => '<div class="popt' + (valid && letters.indexOf(L[i]) >= 0 ? ' ok' : '') + '"><b>' + L[i] + '</b><span>' + esc(o.text) + '</span>' + (valid && letters.indexOf(L[i]) >= 0 ? '<b class="pc">Correct</b>' : '') + '</div>').join('') +
+      (valid ? (it.explanation ? '<span class="muted small">Explanation found' + (it.topic ? ' · Topic: ' + esc(it.topic) : '') + (it.difficulty ? ' · ' + it.difficulty : '') + '</span>' : '<span class="muted small">No explanation (optional)</span>')
+        : '<span class="small" style="color:var(--rust-ink)">' + (letters.length ? 'The answer “' + letters.join(', ') + '” has no matching choice.' : 'Add “Correct Answer: B” below the choices, or mark it during review.') + '</span>') + '</div>';
+  }).join('') + (items.length > 40 ? '<p class="muted small">… and ' + (items.length - 40) + ' more.</p>' : '');
+  for (let i = 40; i < items.length; i++) { const l = statedAnswer(items[i]); if (l.length && l.every((x) => L.indexOf(x) < items[i].options.length)) withAns++; }
+  const toCheck = items.length - withAns;
+  return { html: cards, n: items.length, count: '<b>' + qLabel(items.length) + ' found</b> · ' + withAns + ' with a correct answer' + (toCheck ? ' · ' + toCheck + ' to check' : '') };
+}
+
+let previewTimer = null;
+function updatePreviewSoon() {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => {
+    const box = $('#livepreview'); if (!box) return;
+    const p = previewHtml(ui.imp.paste);
+    box.innerHTML = p.html;
+    const c = $('#livecount'); if (c) c.innerHTML = p.count;
+    const go = $('#livego'); if (go) { go.disabled = !p.n; go.textContent = p.n ? 'Continue to review (' + p.n + ')' : 'Continue to review'; }
+  }, 200);
+}
+
+function uploadStageHtml() {
+  const im = ui.imp;
+  const tab = im.tab || 'upload';
+  const tabs = [['upload', 'Upload a file'], ['paste', 'Type or paste'], ['guide', 'Format guide']];
+  let body;
+  if (tab === 'upload') {
+    body = '<div class="drop" id="drop">' + icon('M12 15V4M7.5 8.5L12 4l4.5 4.5M5 19h14', 32) + '<h2>Upload a question file</h2><p class="muted small">Drop a file here, or choose one from your device</p>' +
+      (im.busy ? '<p role="status"><b>' + esc(im.busy) + '</b></p>' : '<label class="btn primary filebtn">Choose file<input type="file" accept="' + ACCEPT + '" data-file="q"></label>') +
+      '<div class="row" style="justify-content:center;gap:6px">' + FORMAT_CHIPS.map((f) => '<span class="pill fchip"><i style="background:' + f[2] + '"></i>' + f[0] + ' <span class="muted" style="font-weight:400">' + f[1] + '</span></span>').join('') + '</div>' +
+      '<p class="muted small">The file is read on this device. Nothing is uploaded to the internet.</p></div>' +
+      (im.error ? '<div class="note err" role="alert">' + esc(im.error) + '</div>' : '') +
+      '<p class="muted small">Best results come from a filled-in template (below). Any PDF question paper with selectable text also works; LibreOffice files (.odt, .odp) and saved web pages (.html) are read too.</p>';
+  } else if (tab === 'paste') {
+    const p = previewHtml(im.paste);
+    body = '<div class="split"><div class="stack tight" style="min-width:0"><div class="row between"><label for="paste" style="margin:0">Your questions</label><button class="btn small-btn" data-act="iExample">' + (im.paste.trim() ? 'Replace with example' : 'Insert example') + '</button></div>' +
+      '<textarea id="paste" class="mono" rows="18" data-in="iPaste" spellcheck="false" placeholder="1. Question text&#10;A. First choice&#10;B. Second choice&#10;Correct Answer: B&#10;Explanation: Why B is correct">' + esc(im.paste) + '</textarea>' +
+      '<span class="muted small">Same layout as the Text template. Leave an empty line between questions.</span></div>' +
+      '<div class="stack tight" style="min-width:0"><div class="row between"><span class="label">Live preview: how ExamForge reads it</span><span class="muted small">Updates as you type</span></div><div class="stack tight" id="livepreview">' + p.html + '</div></div></div>' +
+      (im.error ? '<div class="note err" role="alert">' + esc(im.error) + '</div>' : '') +
+      '<div class="row between" style="padding-top:12px;border-top:1px solid var(--line)"><span class="small" id="livecount">' + p.count + '</span><button class="btn primary" id="livego" data-act="iParse"' + (p.n ? '' : ' disabled') + '>' + (p.n ? 'Continue to review (' + p.n + ')' : 'Continue to review') + '</button></div>';
+  } else {
+    body = '<div class="split"><div class="stack tight" style="min-width:0"><h3>Word, PowerPoint, Text and pasted questions</h3><div class="guide">' + guideRowsHtml() + '</div>' +
+      '<p class="muted small">Leave an empty line between questions. In PowerPoint, put one question on each slide.</p></div>' +
+      '<div class="stack tight" style="min-width:0"><h3>Excel and CSV</h3><p class="small">One row per question, with this header row:</p><div class="row" style="gap:6px">' +
+      ['No.', 'Question', 'A', 'B', 'C', 'D', 'E', 'F', 'Correct Answer', 'Explanation', 'Topic / Chapter', 'Difficulty', 'Reference'].map((c) => '<span class="pill' + (['Question', 'A', 'B', 'Correct Answer'].indexOf(c) >= 0 ? ' solid' : '') + '">' + c + '</span>').join('') + '</div>' +
+      '<p class="muted small">Dark columns are required. Correct Answer is the letter (B), or letters for more than one (A, C).</p></div></div>' +
+      '<div class="note plain"><b>Good to know.</b> Type question numbers and choice letters yourself: Word and PowerPoint automatic numbering is not part of the text. Older files (.doc, .ppt, .xls) need “Save As” the newer format first. Every question opens in review, where Auto-Confirm All can save them in one go.</div>';
+  }
+  return '<div class="stack"><div class="stack xs"><h1>Import Questions</h1><p class="muted">Upload a file, or type questions and see how ExamForge reads them. You confirm every question before it is saved.</p></div>' +
+    '<div class="row" style="gap:10px"><span class="label">Save into</span>' + bankChips('iBank', im.bankId) + '</div>' +
+    '<div class="card tabcard"><div class="tabbar" role="tablist">' + tabs.map((t) => '<button role="tab" class="tab' + (t[0] === tab ? ' on' : '') + '" aria-selected="' + (t[0] === tab) + '" data-act="iTab" data-id="' + t[0] + '">' + t[1] + '</button>').join('') + '</div>' +
+    '<div class="stack" style="padding:20px">' + body + '</div></div>' +
+    templatesHtml() + '</div>';
+}
+
 views.import = () => {
   const im = ui.imp;
-  const head = '<div class="stack xs"><h1>Import Questions from PDF</h1><p class="muted">Text is extracted for you. You confirm every question and mark its answer before it is saved.</p></div>';
-  if (im.stage === 'upload') {
-    return '<div class="stack">' + head + '<div class="card">' +
-      '<div class="field"><span class="label">Destination Question Bank</span>' + bankChips('iBank', im.bankId) + '</div>' +
-      '<div class="drop" id="drop">' + icon(NAV[2].icon, 32) + '<h2>Upload PDF Question Paper</h2><p class="muted small">Select a PDF containing multiple-choice questions, or drop it here</p>' +
-      (im.busy ? '<p role="status"><b>' + esc(im.busy) + '</b></p>' : '<label class="btn primary filebtn">Choose PDF<input type="file" accept="application/pdf,.pdf" data-file="pdf"></label>') +
-      '<span class="pill">PDF with selectable text</span></div>' +
-      (im.error ? '<div class="note err" role="alert">' + esc(im.error) + '</div>' : '') +
-      '<div class="field"><label for="paste">Or paste text copied from a PDF</label><textarea id="paste" rows="6" data-in="iPaste" placeholder="1. Question text&#10;A. First choice&#10;B. Second choice">' + esc(im.paste) + '</textarea></div>' +
-      '<div><button class="btn outline" data-act="iParse">Extract questions from text</button></div>' +
-      '<p class="muted small">Works best with papers laid out as “1. Question” followed by “A.”, “B.”, “C.” choices in a single column. The PDF is read on this device and is not uploaded anywhere.</p>' +
-      '</div></div>';
-  }
+  const head = '<div class="stack xs"><h1>Import Questions</h1><p class="muted">You confirm every question and its answer before it is saved.</p></div>';
+  if (im.stage === 'upload') return uploadStageHtml();
   if (im.stage === 'done') {
     const nC = im.items.filter((x) => x.status === 'confirmed').length;
     const nS = im.items.length - nC;
@@ -716,16 +1112,17 @@ views.import = () => {
   const nC = im.items.filter((x) => x.status === 'confirmed').length;
   const nP = im.items.filter((x) => x.status === 'pending').length;
   const status = cur.status === 'confirmed' ? '<span class="pill green">' + (cur.auto ? 'Auto-confirmed and saved' : 'Confirmed and saved') + '</span>' : cur.status === 'skipped' ? '<span class="pill">Skipped</span>' : '<span class="pill green">Question ' + esc(cur.num || im.idx + 1) + ' extracted</span>';
-  const raw = im.raw && im.raw[cur.page] ? '<details><summary>Show the text read from page ' + cur.page + '</summary><pre class="raw">' + esc(im.raw[cur.page]) + '</pre></details>' : '';
+  const unitWord = (im.unit || 'Page').toLowerCase();
+  const raw = im.raw && im.raw[cur.page] ? '<details><summary>Show the text read from ' + unitWord + ' ' + cur.page + '</summary><pre class="raw">' + esc(im.raw[cur.page]) + '</pre></details>' : '';
   return '<div class="stack">' + head + '<div class="card">' +
     '<div class="row between"><h2>Extracted Question Preview</h2><span class="muted small">' + esc(im.fileName) + ' → ' + esc(bankName(im.bankId)) + '</span></div>' +
     '<div class="bar"><i style="width:' + Math.round(((im.idx + 1) / n) * 100) + '%"></i></div>' +
-    '<div class="row">' + status + (cur.hint && cur.status !== 'confirmed' ? '<span class="pill orange">The PDF lists “' + cur.hint + '” as the answer. Not marked: confirm it yourself.</span>' : '') + '</div>' +
+    '<div class="row">' + status + (cur.hint && cur.status !== 'confirmed' ? '<span class="pill orange">The file gives “' + esc(cur.hint) + '” as the answer. Not marked yet: mark it, or use Auto-Confirm All.</span>' : '') + '</div>' +
     '<div class="field"><label for="itext">Question (correct the extracted text if needed)</label><textarea id="itext" rows="2" data-in="iText" style="font-weight:600;font-size:15px">' + esc(cur.text) + '</textarea></div>' +
     '<div class="stack tight"><h3>Mark the correct answer</h3>' + choiceRows(cur.options, cur.correctIds, 'i', cur.options.length > 2) + '</div>' +
     '<div class="field"><label for="iexpl">Explanation</label><textarea id="iexpl" rows="2" data-in="iExpl" placeholder="Enter your explanation here">' + esc(cur.explanation) + '</textarea></div>' +
     raw +
-    '<div class="row between muted small"><span>Question ' + (im.idx + 1) + ' of ' + n + ' · ' + nC + ' confirmed</span><span>' + (cur.page ? 'Page ' + cur.page + ' of PDF' : 'From pasted text') + '</span></div>' +
+    '<div class="row between muted small"><span>Question ' + (im.idx + 1) + ' of ' + n + ' · ' + nC + ' confirmed</span><span>' + (cur.page && im.unit ? im.unit + ' ' + cur.page + (im.kind === 'pdf' ? ' of PDF' : '') : im.fileName === 'Pasted text' ? 'From pasted text' : esc(im.fileName)) + '</span></div>' +
     (im.autoNote ? '<div class="note plain" role="status">' + esc(im.autoNote) + '</div>' : '') +
     (im.error ? '<div class="note err" role="alert">' + esc(im.error) + '</div>' : '') +
     '<div class="grid" style="--min:150px"><button class="btn" data-act="iPrev">Previous</button><button class="btn" data-act="iSkip">Skip</button><button class="btn primary" data-act="iConfirm">' + (nP <= (cur.status === 'pending' ? 1 : 0) ? 'Confirm &amp; Finish' : 'Confirm &amp; Next') + '</button>' +
@@ -899,7 +1296,7 @@ function saveImportItem(it, auto) {
   if (!it.text.trim() || opts.length < 2) return 'The question needs its text and at least two choices.';
   if (!correct.length) return 'Mark the correct answer before confirming. Extracted answers are never assumed.';
   const id = it.savedId || uid();
-  const q = { id: id, bankId: im.bankId, text: it.text.trim(), options: opts, correctIds: correct, explanation: (it.explanation || '').trim(), topic: '', difficulty: 'Medium', reference: im.fileName + (it.page ? ', page ' + it.page : ''), source: 'pdf' };
+  const q = { id: id, bankId: im.bankId, text: it.text.trim(), options: opts, correctIds: correct, explanation: (it.explanation || '').trim(), topic: it.topic || '', difficulty: it.difficulty || 'Medium', reference: it.reference || (im.fileName + (it.page && im.unit ? ', ' + (im.unit || 'page').toLowerCase() + ' ' + it.page : '')), source: im.kind === 'paste' ? 'manual' : (im.kind || 'file') };
   const prev = db.questions.find((x) => x.id === id);
   q.updated = Date.now(); q.created = prev && prev.created ? prev.created : q.updated;
   if (it.savedId) db.questions = db.questions.map((x) => (x.id === id ? q : x)); else db.questions.push(q);
@@ -919,6 +1316,7 @@ function impConfirm() {
    "Correct Answer: (B)") from the explanation, or the PDF's own "Answer: B" line.
    Returns the letters, or [] when no answer is stated. */
 function statedAnswer(it) {
+  if (it.hint) return String(it.hint).split(/[^A-H]+/).filter(Boolean);
   const text = String(it.explanation || '');
   const m = text.match(/correct\s*answers?(?:\s*is|\s*are)?\s*[:.\-\u2013\u2014]?\s*(?:option\s*)?\(?([A-Ha-h])\)?(?![A-Za-z])((?:\s*(?:,|and|&)\s*\(?[A-Ha-h]\)?(?![A-Za-z]))*)/i);
   if (m) {
@@ -929,7 +1327,7 @@ function statedAnswer(it) {
       return letters.filter((x, i) => letters.indexOf(x) === i);
     }
   }
-  return it.hint ? [it.hint] : [];
+  return [];
 }
 
 function impAutoConfirm() {
@@ -937,8 +1335,8 @@ function impAutoConfirm() {
   const todo = im.items.filter((x) => x.status === 'pending');
   if (!todo.length) { im.error = 'Every question has already been confirmed or skipped.'; render(); return; }
   const found = todo.filter((x) => statedAnswer(x).length).length;
-  if (!found) { im.error = 'No “Correct Answer: X” line was found in the remaining explanations. Mark these by hand.'; render(); return; }
-  if (!confirm('Auto-confirm the ' + todo.length + ' remaining ' + (todo.length === 1 ? 'question' : 'questions') + '?\n\n' + found + (found === 1 ? ' has' : ' have') + ' a “Correct Answer:” line in the explanation and will be marked and saved. The rest stay for you to mark by hand.\n\nSkipped questions are left as they are. Check a few afterwards in the question bank.')) return;
+  if (!found) { im.error = 'No stated answer (a “Correct Answer: X” line or column) was found in the remaining questions. Mark these by hand.'; render(); return; }
+  if (!confirm('Auto-confirm the ' + todo.length + ' remaining ' + (todo.length === 1 ? 'question' : 'questions') + '?\n\n' + found + (found === 1 ? ' has' : ' have') + ' a stated answer (a “Correct Answer:” line or column) and will be marked and saved. The rest stay for you to mark by hand.\n\nSkipped questions are left as they are. Check a few afterwards in the question bank.')) return;
   let done = 0; const review = [];
   todo.forEach((it) => {
     const letters = statedAnswer(it);
@@ -1154,12 +1552,15 @@ const actions = {
   dSaveNext: () => saveDraft(true),
 
   iBank: (d) => { ui.imp.bankId = d.id; render(); },
+  iTab: (d) => { ui.imp.tab = d.id; ui.imp.error = ''; render(); },
+  iExample: () => { if (ui.imp.paste.trim() && !confirm('Replace your text with the example?')) return; ui.imp.paste = EXAMPLE_TEXT; render(); },
   iParse: () => {
     const im = ui.imp;
     if (!im.bankId) { im.error = 'Create a question bank first, then import into it.'; render(); return; }
     const items = parseLines(im.paste.split(/\r?\n/).map((t) => ({ text: t, page: 0 })));
     if (!items.length) { im.error = 'No numbered questions found. Expected lines such as “1. Question” followed by “A. Choice”.'; render(); return; }
-    Object.assign(im, { stage: 'review', items: items, idx: 0, fileName: 'Pasted text', error: '', raw: null });
+    Object.assign(im, { stage: 'review', items: items, idx: 0, fileName: 'Pasted text', unit: '', kind: 'paste', error: '', raw: null, autoNote: '' });
+    window.scrollTo(0, 0);
     render();
   },
   iMark: (d) => { const it = curItem(); it.correctIds = it.correctIds.indexOf(d.id) >= 0 ? it.correctIds.filter((x) => x !== d.id) : it.correctIds.concat([d.id]); ui.imp.error = ''; render(); },
@@ -1234,7 +1635,7 @@ const inputs = {
   dTopic: (v) => { ui.draft.topic = v; },
   dRef: (v) => { ui.draft.reference = v; },
   dOpt: (v, d) => { const o = ui.draft.options.find((x) => x.id === d.id); if (o) o.text = v; },
-  iPaste: (v) => { ui.imp.paste = v; },
+  iPaste: (v) => { ui.imp.paste = v; updatePreviewSoon(); },
   iText: (v) => { curItem().text = v; },
   iExpl: (v) => { curItem().explanation = v; },
   iOpt: (v, d) => { const o = curItem().options.find((x) => x.id === d.id); if (o) o.text = v; }
@@ -1258,7 +1659,7 @@ function wire() {
     if (el.dataset && el.dataset.change && actions[el.dataset.change]) { actions[el.dataset.change](el.dataset, el); return; }
     if (!el.dataset || !el.dataset.file) return;
     const f = el.files && el.files[0];
-    if (el.dataset.file === 'pdf') importPdf(f); else importBackup(f);
+    if (el.dataset.file === 'q') importFile(f); else importBackup(f);
     el.value = '';
   });
   /* Tapping a number field selects the whole number, so the next key replaces it. */
@@ -1272,7 +1673,7 @@ function wire() {
     if (!z) return;
     ev.preventDefault();
     const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
-    if (f) importPdf(f);
+    if (f) importFile(f);
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshFromServer(); });
   window.addEventListener('beforeunload', (ev) => { if (ui.exam.stage === 'run') { ev.preventDefault(); ev.returnValue = ''; } });
@@ -1314,4 +1715,4 @@ if (typeof document !== 'undefined') {
     if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   });
 }
-if (typeof module !== 'undefined') module.exports = { statedAnswer: statedAnswer, parseLines: parseLines, itemsToLines: itemsToLines, mergeDb: mergeDb, cmpVer: cmpVer };
+if (typeof module !== 'undefined') module.exports = { letterList: letterList, parseCsv: parseCsv, rowsToItems: rowsToItems, statedAnswer: statedAnswer, parseLines: parseLines, itemsToLines: itemsToLines, mergeDb: mergeDb, cmpVer: cmpVer };
